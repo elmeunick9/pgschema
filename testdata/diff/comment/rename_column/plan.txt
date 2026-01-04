@@ -1,0 +1,17 @@
+Plan: 1 to modify.
+
+Summary by type:
+  tables: 1 to modify
+
+Tables:
+  ~ employee
+    - first_name (column)
+    + name (column)
+    + name (column.comment)
+
+DDL to be executed:
+--------------------------------------------------
+
+ALTER TABLE employee RENAME COLUMN first_name TO name;
+
+COMMENT ON COLUMN employee.name IS 'RENAME OF employee.first_name';

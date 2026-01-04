@@ -406,3 +406,150 @@ func joinStrings(strs []string, sep string) string {
 	}
 	return result.String()
 }
+
+// detectColumnRenamePattern detects if a sequence of steps represents a column rename:
+// Pattern: DROP COLUMN + ADD COLUMN + COMMENT ON COLUMN with 'RENAME OF' syntax
+// Returns:
+// - true if pattern is detected
+// - schema, table, oldName, newName if pattern is detected
+// - the indices of the three steps in the slice
+func detectColumnRenamePattern(steps []Step, startIdx int) (bool, string, string, string, string, int, int, int) {
+	if startIdx+2 >= len(steps) {
+		return false, "", "", "", "", -1, -1, -1
+	}
+
+	// Step 1: DROP COLUMN
+	dropStep := steps[startIdx]
+	if dropStep.Type != "table.column" || dropStep.Operation != "drop" {
+		return false, "", "", "", "", -1, -1, -1
+	}
+
+	// Parse DROP path (schema.table.column)
+	dropParts := strings.Split(dropStep.Path, ".")
+	if len(dropParts) != 3 {
+		return false, "", "", "", "", -1, -1, -1
+	}
+	dropSchema := dropParts[0]
+	dropTable := dropParts[1]
+	oldColumnName := dropParts[2]
+
+	// Step 2: ADD COLUMN (should be same table)
+	addStep := steps[startIdx+1]
+	if addStep.Type != "table.column" || addStep.Operation != "create" {
+		return false, "", "", "", "", -1, -1, -1
+	}
+
+	// Parse ADD path
+	addParts := strings.Split(addStep.Path, ".")
+	if len(addParts) != 3 || addParts[0] != dropSchema || addParts[1] != dropTable {
+		return false, "", "", "", "", -1, -1, -1
+	}
+	newColumnName := addParts[2]
+
+	// Step 3: COMMENT ON COLUMN with 'RENAME OF' pattern
+	commentStep := steps[startIdx+2]
+	if commentStep.Type != "table.column.comment" || commentStep.Operation != "create" {
+		return false, "", "", "", "", -1, -1, -1
+	}
+
+	// Parse COMMENT path - should reference the NEW column
+	commentParts := strings.Split(commentStep.Path, ".")
+	if len(commentParts) != 3 || commentParts[0] != dropSchema || commentParts[1] != dropTable || commentParts[2] != newColumnName {
+		return false, "", "", "", "", -1, -1, -1
+	}
+
+	// Check if comment contains 'RENAME OF' pattern
+	// Format: COMMENT ON COLUMN schema.table.column IS 'RENAME OF old_name';
+	// or: COMMENT ON COLUMN schema.table.column IS 'RENAME OF schema.table.old_name';
+	if !strings.Contains(commentStep.SQL, "RENAME OF") {
+		return false, "", "", "", "", -1, -1, -1
+	}
+
+	// Extract old column name from comment if it matches the dropped column
+	// Check multiple formats:
+	// - 'RENAME OF first_name'
+	// - 'RENAME OF "first_name"'
+	// - 'RENAME OF employee.first_name'
+	// - 'RENAME OF public.employee.first_name'
+	foundMatch := false
+
+	// Check exact column name
+	if strings.Contains(commentStep.SQL, fmt.Sprintf("RENAME OF %s", oldColumnName)) {
+		foundMatch = true
+	}
+
+	// Check quoted column name
+	if !foundMatch && strings.Contains(commentStep.SQL, fmt.Sprintf("RENAME OF \"%s\"", oldColumnName)) {
+		foundMatch = true
+	}
+
+	// Check with table.column format
+	if !foundMatch && strings.Contains(commentStep.SQL, fmt.Sprintf("RENAME OF %s.%s", dropTable, oldColumnName)) {
+		foundMatch = true
+	}
+
+	// Check with schema.table.column format
+	if !foundMatch && strings.Contains(commentStep.SQL, fmt.Sprintf("RENAME OF %s.%s.%s", dropSchema, dropTable, oldColumnName)) {
+		foundMatch = true
+	}
+
+	if !foundMatch {
+		return false, "", "", "", "", -1, -1, -1
+	}
+
+	return true, dropSchema, dropTable, oldColumnName, newColumnName, startIdx, startIdx + 1, startIdx + 2
+}
+
+// rewriteColumnRenamesInGroup detects column rename patterns (DROP + ADD + COMMENT)
+// and rewrites them as ALTER TABLE ... RENAME COLUMN operations
+func rewriteColumnRenamesInGroup(group *ExecutionGroup) {
+	var newSteps []Step
+	i := 0
+
+	for i < len(group.Steps) {
+		// Check if we have a rename pattern starting at position i
+		isRename, schema, table, oldName, newName, _, _, _ := detectColumnRenamePattern(group.Steps, i)
+
+		if isRename {
+			// Build the RENAME COLUMN SQL
+			qualifiedTable := fmt.Sprintf("%s.%s", schema, table)
+			if schema == "public" {
+				qualifiedTable = table
+			}
+			renameSql := fmt.Sprintf("ALTER TABLE %s RENAME COLUMN %s TO %s;",
+				ir.QuoteIdentifier(qualifiedTable), ir.QuoteIdentifier(oldName), ir.QuoteIdentifier(newName))
+
+			// Create a single rename step
+			renameStep := Step{
+				SQL:       renameSql,
+				Type:      "table.column",
+				Operation: "alter",
+				Path:      fmt.Sprintf("%s.%s.%s", schema, table, oldName), // Reference the old name for clarity
+			}
+
+			newSteps = append(newSteps, renameStep)
+
+			// Keep the comment step (it's the marker for the rename operation)
+			// This is useful for documentation and potential rollback logic
+			newSteps = append(newSteps, group.Steps[i+2])
+
+			// Skip the three original steps
+			i += 3
+		} else {
+			// Keep the step as-is
+			newSteps = append(newSteps, group.Steps[i])
+			i++
+		}
+	}
+
+	// Update the group with rewritten steps
+	group.Steps = newSteps
+}
+
+// processRenamesInGroups applies rename detection and rewriting to all groups
+func processRenamesInGroups(groups []ExecutionGroup) []ExecutionGroup {
+	for i := range groups {
+		rewriteColumnRenamesInGroup(&groups[i])
+	}
+	return groups
+}

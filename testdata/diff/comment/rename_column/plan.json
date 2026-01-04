@@ -1,0 +1,26 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "1.5.1",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "989eca5ee45b9a6955cb1829054cf1c3f868783d60ea563c8565e3af0b8b52b1"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "ALTER TABLE employee RENAME COLUMN first_name TO name;",
+          "type": "table.column",
+          "operation": "alter",
+          "path": "public.employee.first_name"
+        },
+        {
+          "sql": "COMMENT ON COLUMN employee.name IS 'RENAME OF employee.first_name';",
+          "type": "table.column.comment",
+          "operation": "create",
+          "path": "public.employee.name"
+        }
+      ]
+    }
+  ]
+}

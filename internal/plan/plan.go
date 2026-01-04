@@ -213,6 +213,9 @@ func groupDiffs(diffs []diff.Diff) []ExecutionGroup {
 		groups = append(groups, ExecutionGroup{Steps: transactionalSteps})
 	}
 
+	// Post-process to detect and rewrite column renames (DROP + ADD + COMMENT -> RENAME)
+	groups = processRenamesInGroups(groups)
+
 	return groups
 }
 
