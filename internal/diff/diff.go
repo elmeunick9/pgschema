@@ -35,6 +35,8 @@ const (
 	DiffTypeSequence
 	DiffTypeType
 	DiffTypeDomain
+	DiffTypeTypeComment
+	DiffTypeDomainComment
 	DiffTypeComment
 )
 
@@ -83,6 +85,10 @@ func (d DiffType) String() string {
 		return "type"
 	case DiffTypeDomain:
 		return "domain"
+	case DiffTypeTypeComment:
+		return "type.comment"
+	case DiffTypeDomainComment:
+		return "domain.comment"
 	case DiffTypeComment:
 		return "comment"
 	default:
@@ -145,6 +151,10 @@ func (d *DiffType) UnmarshalJSON(data []byte) error {
 		*d = DiffTypeType
 	case "domain":
 		*d = DiffTypeDomain
+	case "type.comment":
+		*d = DiffTypeTypeComment
+	case "domain.comment":
+		*d = DiffTypeDomainComment
 	case "comment":
 		*d = DiffTypeComment
 	default:
@@ -1089,8 +1099,28 @@ func (d *ddlDiff) generateCreateSQL(targetSchema string, collector *diffCollecto
 	// Note: We need to create triggers for ALL tables, not just the original d.addedTables
 	generateCreateTriggersFromTables(d.addedTables, targetSchema, collector)
 
-	// Create views
-	generateCreateViewsSQL(d.addedViews, targetSchema, collector)
+	// Create views that do NOT depend on tables being modified
+	nonDependentViews := []*ir.View{}
+	dependentViews := []*ir.View{}
+	for _, v := range d.addedViews {
+		depends := false
+		for _, tableDiff := range d.modifiedTables {
+			if viewDependsOnTable(v, tableDiff.Table.Schema, tableDiff.Table.Name) {
+				depends = true
+				break
+			}
+		}
+		if depends {
+			dependentViews = append(dependentViews, v)
+		} else {
+			nonDependentViews = append(nonDependentViews, v)
+		}
+	}
+
+	generateCreateViewsSQL(nonDependentViews, targetSchema, collector)
+
+	// Save dependent views to be created after table modifications
+	d.addedViews = dependentViews
 }
 
 // generateModifySQL generates ALTER statements
@@ -1107,6 +1137,14 @@ func (d *ddlDiff) generateModifySQL(targetSchema string, collector *diffCollecto
 
 	// Modify tables
 	generateModifyTablesSQL(d.modifiedTables, targetSchema, collector)
+
+	// After table modifications, create any views that were deferred because
+	// they depended on modified tables (e.g., views referencing newly added columns)
+	if len(d.addedViews) > 0 {
+		generateCreateViewsSQL(d.addedViews, targetSchema, collector)
+		// Clear to avoid duplicate creation elsewhere
+		d.addedViews = nil
+	}
 
 	// Modify views - pass preDroppedViews to skip DROP for already-dropped views
 	generateModifyViewsSQL(d.modifiedViews, targetSchema, collector, preDroppedViews)

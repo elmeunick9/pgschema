@@ -1,0 +1,96 @@
+{
+  "version": "1.0.0",
+  "pgschema_version": "1.5.1",
+  "created_at": "1970-01-01T00:00:00Z",
+  "source_fingerprint": {
+    "hash": "37c423c160146802a3387460f1ef35feb6829f6687a36c0162786bac2b4a6c89"
+  },
+  "groups": [
+    {
+      "steps": [
+        {
+          "sql": "CREATE TYPE mood AS ENUM (\n    'happy',\n    'sad'\n);",
+          "type": "type",
+          "operation": "create",
+          "path": "public.mood"
+        },
+        {
+          "sql": "COMMENT ON TYPE mood IS 'User mood enum';",
+          "type": "type.comment",
+          "operation": "create",
+          "path": "public.mood"
+        },
+        {
+          "sql": "CREATE TABLE IF NOT EXISTS products (\n    id SERIAL,\n    title varchar(200) NOT NULL,\n    CONSTRAINT products_pkey PRIMARY KEY (id)\n);",
+          "type": "table",
+          "operation": "create",
+          "path": "public.products"
+        },
+        {
+          "sql": "COMMENT ON TABLE products IS 'Products table';",
+          "type": "table.comment",
+          "operation": "create",
+          "path": "public.products"
+        },
+        {
+          "sql": "ALTER TABLE users ADD COLUMN email varchar(255) NOT NULL;",
+          "type": "table.column",
+          "operation": "create",
+          "path": "public.users.email"
+        },
+        {
+          "sql": "COMMENT ON COLUMN users.email IS 'User email address';",
+          "type": "table.column.comment",
+          "operation": "create",
+          "path": "public.users.email"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);",
+          "type": "table.index",
+          "operation": "create",
+          "path": "public.users.idx_users_email"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "SELECT \n    COALESCE(i.indisvalid, false) as done,\n    CASE \n        WHEN p.blocks_total > 0 THEN p.blocks_done * 100 / p.blocks_total\n        ELSE 0\n    END as progress\nFROM pg_class c\nLEFT JOIN pg_index i ON c.oid = i.indexrelid\nLEFT JOIN pg_stat_progress_create_index p ON c.oid = p.index_relid\nWHERE c.relname = 'idx_users_email';",
+          "directive": {
+            "type": "wait",
+            "message": "Creating index idx_users_email"
+          },
+          "type": "table.index",
+          "operation": "create",
+          "path": "public.users.idx_users_email"
+        }
+      ]
+    },
+    {
+      "steps": [
+        {
+          "sql": "COMMENT ON INDEX idx_users_email IS 'Index for users email';",
+          "type": "table.index.comment",
+          "operation": "create",
+          "path": "public.users.idx_users_email"
+        },
+        {
+          "sql": "CREATE OR REPLACE VIEW users_view AS\n SELECT id,\n    name,\n    email\n   FROM users;",
+          "type": "view",
+          "operation": "create",
+          "path": "public.users_view"
+        },
+        {
+          "sql": "COMMENT ON VIEW users_view IS 'View of users with email';",
+          "type": "view.comment",
+          "operation": "create",
+          "path": "public.users_view"
+        }
+      ]
+    }
+  ]
+}

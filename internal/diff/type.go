@@ -25,7 +25,7 @@ func generateCreateTypesSQL(types []*ir.Type, targetSchema string, collector *di
 		} else {
 			diffType = DiffTypeType
 		}
-		
+
 		context := &diffContext{
 			Type:                diffType,
 			Operation:           DiffOperationCreate,
@@ -35,6 +35,32 @@ func generateCreateTypesSQL(types []*ir.Type, targetSchema string, collector *di
 		}
 
 		collector.collect(context, sql)
+
+		// Add type comment if present
+		if typeObj.Comment != "" {
+			// Determine whether this is a domain or a general type
+			var commentSQL string
+			var commentType DiffType
+			if typeObj.Kind == ir.TypeKindDomain {
+				typeName := qualifyEntityName(typeObj.Schema, typeObj.Name, targetSchema)
+				commentSQL = fmt.Sprintf("COMMENT ON DOMAIN %s IS %s;", typeName, quoteString(typeObj.Comment))
+				commentType = DiffTypeDomainComment
+			} else {
+				typeName := qualifyEntityName(typeObj.Schema, typeObj.Name, targetSchema)
+				commentSQL = fmt.Sprintf("COMMENT ON TYPE %s IS %s;", typeName, quoteString(typeObj.Comment))
+				commentType = DiffTypeTypeComment
+			}
+
+			context := &diffContext{
+				Type:                commentType,
+				Operation:           DiffOperationCreate,
+				Path:                fmt.Sprintf("%s.%s", typeObj.Schema, typeObj.Name),
+				Source:              typeObj,
+				CanRunInTransaction: true,
+			}
+
+			collector.collect(context, commentSQL)
+		}
 	}
 }
 
@@ -102,7 +128,7 @@ func generateDropTypesSQL(types []*ir.Type, targetSchema string, collector *diff
 		} else {
 			diffType = DiffTypeType
 		}
-		
+
 		context := &diffContext{
 			Type:                diffType,
 			Operation:           DiffOperationDrop,
